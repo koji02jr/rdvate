@@ -1,0 +1,4 @@
+# holds your password hash — keep it on your computer only
+config.json
+.venv/
+__pycache__/

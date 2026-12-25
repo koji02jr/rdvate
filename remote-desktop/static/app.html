@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0b0d12">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="robots" content="noindex">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg">
+<link rel="apple-touch-icon" href="/icon.svg">
+<title>My Remote Desktop</title>
+<style>
+  :root { color-scheme: dark; --bg:#07080c; --bar:rgba(20,24,34,.92); --line:#2a3142; --text:#e8ebf2; --muted:#8a93a6; --accent:#5b8cff; --ok:#2ee59d; --warn:#ffc24b; --bad:#ff6b6b; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; margin: 0; overflow: hidden; background: var(--bg); color: var(--text);
+    font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+
+  /* ---------- top bar ---------- */
+  .bar {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 10; height: 48px;
+    padding: 0 8px; padding-top: env(safe-area-inset-top);
+    display: flex; align-items: center; gap: 4px;
+    background: var(--bar); border-bottom: 1px solid var(--line); backdrop-filter: blur(10px);
+    transition: transform .2s ease;
+  }
+  .bar.hidden { transform: translateY(-100%); }
+  .who { display: flex; align-items: center; gap: 8px; min-width: 0; margin-right: auto; padding-left: 4px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--warn); flex: none; }
+  .dot.ok { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+  .dot.bad { background: var(--bad); }
+  .name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .stats { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .btn {
+    height: 36px; min-width: 36px; padding: 0 9px; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    color: var(--text); background: transparent; border: 1px solid transparent; border-radius: 9px;
+    font: inherit; cursor: pointer;
+  }
+  .btn:hover { background: rgba(255,255,255,.06); }
+  .btn.on { background: rgba(91,140,255,.18); border-color: rgba(91,140,255,.5); color: #cfe0ff; }
+  .btn svg { width: 19px; height: 19px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .btn .lbl { font-size: 13px; }
+  @media (max-width: 640px) { .btn .lbl, .stats { display: none; } }
+
+  /* ---------- drop-down panels ---------- */
+  .panel {
+    position: fixed; top: calc(54px + env(safe-area-inset-top)); right: 8px; z-index: 11;
+    width: min(320px, calc(100vw - 16px)); padding: 14px;
+    background: var(--bar); border: 1px solid var(--line); border-radius: 14px;
+    backdrop-filter: blur(10px); box-shadow: 0 16px 40px rgba(0,0,0,.5); display: none;
+  }
+  .panel.open { display: block; }
+  .panel h3 { margin: 0 0 10px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .panel h3:not(:first-child) { margin-top: 16px; }
+  .seg { display: flex; gap: 6px; flex-wrap: wrap; }
+  .seg button, .keys button {
+    flex: 1; padding: 9px 8px; font: inherit; color: var(--text); cursor: pointer;
+    background: #0e1119; border: 1px solid var(--line); border-radius: 9px; white-space: nowrap;
+  }
+  .seg button.on { border-color: var(--accent); background: rgba(91,140,255,.15); }
+  .keys { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .keys button:active, .seg button:active { background: #1b2232; }
+  .hint { color: var(--muted); font-size: 12px; margin-top: 10px; }
+
+  /* ---------- screen ---------- */
+  .stage { position: fixed; inset: 0; top: calc(48px + env(safe-area-inset-top)); overflow: hidden;
+           display: flex; align-items: center; justify-content: center; touch-action: none; }
+  .stage.full { top: 0; }
+  .view { position: relative; transform-origin: 0 0; }
+  canvas { display: block; max-width: 100vw; image-rendering: auto; background: #000; }
+  .cursor { position: absolute; left: 0; top: 0; width: 20px; height: 20px; pointer-events: none; display: none;
+            transform: translate(-2px, -1px); filter: drop-shadow(0 1px 2px rgba(0,0,0,.7)); }
+
+  .overlay { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; background: rgba(7,8,12,.82); text-align: center; padding: 24px; }
+  .overlay.hide { display: none; }
+  .overlay .spin { width: 34px; height: 34px; margin: 0 auto 14px; border: 3px solid #2a3142; border-top-color: var(--accent); border-radius: 50%; animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .overlay small { display: block; color: var(--muted); margin-top: 6px; }
+
+  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 30;
+           background: var(--bar); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px;
+           opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 90vw; }
+  .toast.show { opacity: 1; }
+  #kbd { position: fixed; left: -1000px; top: 0; width: 10px; height: 10px; opacity: 0; font-size: 16px; }
+  .peek { position: fixed; top: 6px; right: 6px; z-index: 9; display: none; }
+  .bar.hidden ~ .peek { display: inline-flex; background: var(--bar); border-color: var(--line); }
+</style>
+</head>
+<body>
+
+<header class="bar" id="bar">
+  <div class="who">
+    <span class="dot" id="dot"></span>
+    <span class="name" id="name">Connecting…</span>
+    <span class="stats" id="stats"></span>
+  </div>
+  <button class="btn" id="bControl" title="Mouse &amp; keyboard control">
+    <svg viewBox="0 0 24 24"><path d="M5 3l14 8-6 1.5L10 19z"/></svg><span class="lbl">Control</span>
+  </button>
+  <button class="btn" id="bKeyboard" title="Show keyboard (phones)">
+    <svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="13" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 15h10"/></svg>
+  </button>
+  <button class="btn" id="bKeys" title="Special keys">
+    <svg viewBox="0 0 24 24"><path d="M4 7h6v6H4zM14 7h6v6h-6zM4 17h16"/></svg><span class="lbl">Keys</span>
+  </button>
+  <button class="btn" id="bSettings" title="Screen &amp; quality">
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+  </button>
+  <button class="btn" id="bFull" title="Full screen">
+    <svg viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+  </button>
+  <button class="btn" id="bOut" title="Sign out">
+    <svg viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>
+  </button>
+</header>
+<button class="btn peek" id="bPeek" title="Show toolbar">
+  <svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
+</button>
+
+<section class="panel" id="pSettings">
+  <h3>Screen</h3>
+  <div class="seg" id="screens"></div>
+  <h3>Picture</h3>
+  <div class="seg" id="quality">
+    <button data-q="saver">Data saver</button>
+    <button data-q="balanced">Balanced</button>
+    <button data-q="sharp">Sharp</button>
+  </div>
+  <h3>Zoom</h3>
+  <div class="seg" id="zoom">
+    <button data-z="1">Fit</button>
+    <button data-z="2">2×</button>
+    <button data-z="3">3×</button>
+  </div>
+  <h3>Toolbar</h3>
+  <div class="seg"><button id="bHideBar">Hide toolbar</button></div>
+  <div class="hint">On a phone: tap = click · hold = right-click · drag = drag · two fingers = scroll, or pinch to zoom and move around.</div>
+</section>
+
+<section class="panel" id="pKeys">
+  <h3>Keys</h3>
+  <div class="keys" id="keyGrid"></div>
+  <div class="hint" id="keysHint">“Win/⌘” is the Windows key on a PC and Command on a Mac.</div>
+</section>
+
+<main class="stage" id="stage">
+  <div class="view" id="view">
+    <canvas id="screen" width="16" height="9"></canvas>
+    <svg class="cursor" id="cursor" viewBox="0 0 20 20"><path d="M2 1l13 11-6 .5L5.5 19z" fill="#fff" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/></svg>
+  </div>
+</main>
+
+<div class="overlay" id="overlay"><div><div class="spin"></div><div id="ovText">Connecting to your computer…</div><small id="ovSub"></small></div></div>
+<div class="toast" id="toast"></div>
+<textarea id="kbd" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const canvas = $('screen'), ctx = canvas.getContext('2d');
+  const stage = $('stage'), view = $('view'), cursorEl = $('cursor');
+  const kbd = $('kbd');
+
+  const PRESETS = {
+    saver:    { scale: 0.5,  quality: 45, fps: 8 },
+    balanced: { scale: 0.75, quality: 60, fps: 15 },
+    sharp:    { scale: 1.0,  quality: 80, fps: 24 },
+  };
+  const saved = JSON.parse(localStorage.getItem('rd-settings') || '{}');
+  const isTouch = matchMedia('(pointer: coarse)').matches;
+  const settings = {
+    preset: saved.preset || (isTouch ? 'balanced' : 'sharp'),
+    monitor: saved.monitor || 1,
+    control: saved.control ?? true,
+  };
+  const save = () => localStorage.setItem('rd-settings', JSON.stringify(settings));
+
+  let ws = null, info = null, canControl = false, retry = 0;
+  let frames = 0, bytes = 0, rtt = null;
+  let zoom = 1, panX = 0, panY = 0;
+
+  // ---------------- helpers ----------------
+  function toast(msg) {
+    const t = $('toast'); t.textContent = msg; t.classList.add('show');
+    clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 2200);
+  }
+  function overlay(show, text, sub) {
+    $('overlay').classList.toggle('hide', !show);
+    if (text) $('ovText').textContent = text;
+    $('ovSub').textContent = sub || '';
+  }
+  function send(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
+  function sendInput(obj) { if (settings.control && canControl) send(obj); }
+  function setDot(state) { $('dot').className = 'dot ' + (state || ''); }
+
+  function pushSettings() {
+    const p = PRESETS[settings.preset];
+    send({ t: 'settings', monitor: settings.monitor, ...p });
+  }
+
+  // ---------------- connection ----------------
+  async function loadInfo() {
+    const r = await fetch('/info', { credentials: 'same-origin' });
+    if (r.status === 401) { location.reload(); return null; }
+    return r.json();
+  }
+
+  async function connect() {
+    try {
+      info = await loadInfo();
+      if (!info) return;
+    } catch {
+      return reconnectLater('Your computer is not reachable', 'Is it on, awake and running the app?');
+    }
+    $('name').textContent = info.name;
+    document.title = info.name + ' — My Remote Desktop';
+    canControl = info.control;
+    if (!info.screens.some(s => s.index === settings.monitor)) settings.monitor = info.screens[0]?.index || 1;
+    buildScreens();
+    refreshUi();
+
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    ws = new WebSocket(`${proto}//${location.host}/ws`);
+    ws.binaryType = 'blob';
+    ws.onopen = () => { retry = 0; setDot('ok'); pushSettings(); };
+    ws.onmessage = onMessage;
+    ws.onclose = () => { setDot('bad'); reconnectLater('Connection lost — reconnecting…'); };
+  }
+
+  function reconnectLater(text, sub) {
+    ws = null;
+    overlay(true, text, sub);
+    const wait = Math.min(15000, 1000 * 2 ** retry++);
+    setTimeout(connect, wait);
+  }
+
+  let drawing = Promise.resolve();
+  function onMessage(ev) {
+    if (typeof ev.data === 'string') {
+      const m = JSON.parse(ev.data);
+      if (m.t === 'pong') rtt = performance.now() - m.ts;
+      else if (m.t === 'cursor') moveCursor(m);
+      else if (m.t === 'error') overlay(true, m.msg, 'Check README.md for screen-recording permissions.');
+      return;
+    }
+    const blob = ev.data;
+    bytes += blob.size;
+    drawing = drawing.then(async () => {
+      try {
+        const bmp = await createImageBitmap(blob);
+        if (canvas.width !== bmp.width || canvas.height !== bmp.height) {
+          canvas.width = bmp.width; canvas.height = bmp.height; fit();
+        }
+        ctx.drawImage(bmp, 0, 0);
+        bmp.close?.();
+        frames++;
+        overlay(false);
+      } catch (e) { /* skip a bad frame */ }
+      send({ t: 'ack' });
+    });
+  }
+
+  function moveCursor(m) {
+    if (m.x == null) { cursorEl.style.display = 'none'; return; }
+    const r = canvasBox();
+    cursorEl.style.display = 'block';
+    cursorEl.style.left = (m.x * r.w) + 'px';
+    cursorEl.style.top = (m.y * r.h) + 'px';
+  }
+
+  setInterval(() => {
+    send({ t: 'ping', ts: performance.now() });
+    const kbps = Math.round(bytes * 8 / 1000 / 2);
+    $('stats').textContent = ws && ws.readyState === 1
+      ? `${Math.round(frames / 2)} fps · ${kbps > 1000 ? (kbps / 1000).toFixed(1) + ' Mbps' : kbps + ' kbps'}${rtt != null ? ' · ' + Math.round(rtt) + ' ms' : ''}`
+      : '';
+    frames = 0; bytes = 0;
+  }, 2000);
+
+  // ---------------- layout / zoom ----------------
+  function canvasBox() { return { w: canvas.clientWidth, h: canvas.clientHeight }; }
+
+  function fit() {
+    const sw = stage.clientWidth, sh = stage.clientHeight;
+    const ratio = Math.min(sw / canvas.width, sh / canvas.height);
+    canvas.style.width = Math.floor(canvas.width * ratio) + 'px';
+    canvas.style.height = Math.floor(canvas.height * ratio) + 'px';
+    clampPan(); applyTransform();
+  }
+  function clampPan() {
+    const { w, h } = canvasBox();
+    const maxX = (w * zoom - w) / 2, maxY = (h * zoom - h) / 2;
+    panX = Math.max(-maxX, Math.min(maxX, panX));
+    panY = Math.max(-maxY, Math.min(maxY, panY));
+  }
+  function applyTransform() {
+    const { w, h } = canvasBox();
+    const ox = -(w * (zoom - 1)) / 2 + panX, oy = -(h * (zoom - 1)) / 2 + panY;
+    view.style.transform = `translate(${ox}px, ${oy}px) scale(${zoom})`;
+    document.querySelectorAll('#zoom button').forEach(b => b.classList.toggle('on', +b.dataset.z === Math.round(zoom) && Math.abs(zoom - Math.round(zoom)) < .05));
+  }
+  function setZoom(z, cx, cy) {
+    const old = zoom;
+    zoom = Math.max(1, Math.min(5, z));
+    if (cx != null) {           // keep the point under the fingers in place
+      const r = stage.getBoundingClientRect();
+      const dx = cx - (r.left + r.width / 2), dy = cy - (r.top + r.height / 2);
+      panX = dx - (dx - panX) * (zoom / old);
+      panY = dy - (dy - panY) * (zoom / old);
+    }
+    if (zoom === 1) { panX = panY = 0; }
+    clampPan(); applyTransform();
+  }
+  addEventListener('resize', fit);
+  document.addEventListener('fullscreenchange', () => setTimeout(fit, 50));
+
+  // position on the remote screen, 0..1
+  function norm(clientX, clientY) {
+    const r = canvas.getBoundingClientRect();
+    return {
+      x: Math.min(1, Math.max(0, (clientX - r.left) / r.width)),
+      y: Math.min(1, Math.max(0, (clientY - r.top) / r.height)),
+    };
+  }
+
+  // ---------------- mouse (computer browsers) ----------------
+  const BTN = ['left', 'middle', 'right'];
+  let lastMove = 0, pendingMove = null;
+  stage.addEventListener('contextmenu', (e) => e.preventDefault());
+  stage.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'mouse') return;
+    if (!settings.control) return;
+    stage.setPointerCapture(e.pointerId);
+    kbd.blur();
+    sendInput({ t: 'down', b: BTN[e.button] || 'left', ...norm(e.clientX, e.clientY) });
+    e.preventDefault();
+  });
+  stage.addEventListener('pointermove', (e) => {
+    if (e.pointerType !== 'mouse' || !settings.control) return;
+    pendingMove = norm(e.clientX, e.clientY);
+    const now = performance.now();
+    if (now - lastMove > 30) { lastMove = now; sendInput({ t: 'move', ...pendingMove }); pendingMove = null; }
+    else if (!flushMove.h) flushMove.h = setTimeout(flushMove, 35);
+  });
+  function flushMove() { flushMove.h = null; if (pendingMove) { sendInput({ t: 'move', ...pendingMove }); pendingMove = null; } }
+  stage.addEventListener('pointerup', (e) => {
+    if (e.pointerType !== 'mouse' || !settings.control) return;
+    sendInput({ t: 'up', b: BTN[e.button] || 'left', ...norm(e.clientX, e.clientY) });
+  });
+  let wheelAcc = 0;
+  stage.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    if (e.ctrlKey && !settings.control) { setZoom(zoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15), e.clientX, e.clientY); return; }
+    const unit = e.deltaMode === 1 ? 1 : 40;
+    wheelAcc += e.deltaY / unit;
+    const steps = Math.trunc(wheelAcc);
+    if (steps) { wheelAcc -= steps; sendInput({ t: 'scroll', dx: 0, dy: -steps }); }
+  }, { passive: false });
+
+  // ---------------- touch (phones & tablets) ----------------
+  const touches = new Map();
+  let gesture = null;   // {type, ...}
+  function touchCenter() {
+    const pts = [...touches.values()];
+    const x = pts.reduce((a, p) => a + p.x, 0) / pts.length;
+    const y = pts.reduce((a, p) => a + p.y, 0) / pts.length;
+    const d = pts.length > 1 ? Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) : 0;
+    return { x, y, d };
+  }
+  stage.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse') return;
+    stage.setPointerCapture(e.pointerId);
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (touches.size === 1) {
+      gesture = { type: 'pending', x0: e.clientX, y0: e.clientY, t0: performance.now() };
+      gesture.hold = setTimeout(() => {           // long press = right-click
+        if (gesture && gesture.type === 'pending') {
+          gesture.type = 'done';
+          sendInput({ t: 'click', b: 'right', ...norm(gesture.x0, gesture.y0) });
+          navigator.vibrate?.(15);
+        }
+      }, 550);
+    } else if (touches.size === 2) {
+      if (gesture?.type === 'drag') sendInput({ t: 'up', b: 'left', ...norm(gesture.x0, gesture.y0) });
+      clearTimeout(gesture?.hold);
+      const c = touchCenter();
+      gesture = { type: 'two', cx: c.x, cy: c.y, d: c.d, scrollAcc: 0, moved: false };
+    }
+  });
+  stage.addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'mouse' || !touches.has(e.pointerId)) return;
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (!gesture) return;
+    if (gesture.type === 'pending') {
+      if (Math.hypot(e.clientX - gesture.x0, e.clientY - gesture.y0) > 10) {
+        clearTimeout(gesture.hold);
+        gesture.type = 'drag';
+        sendInput({ t: 'down', b: 'left', ...norm(gesture.x0, gesture.y0) });
+      }
+    }
+    if (gesture.type === 'drag') {
+      const now = performance.now();
+      if (now - lastMove > 30) { lastMove = now; sendInput({ t: 'move', ...norm(e.clientX, e.clientY) }); }
+      gesture.lx = e.clientX; gesture.ly = e.clientY;
+    } else if (gesture.type === 'two' && touches.size >= 2) {
+      const c = touchCenter();
+      const dx = c.x - gesture.cx, dy = c.y - gesture.cy;
+      const pinch = gesture.d ? c.d / gesture.d : 1;
+      if (Math.abs(pinch - 1) > 0.02) { setZoom(zoom * pinch, c.x, c.y); gesture.moved = true; }
+      if (zoom > 1) { panX += dx; panY += dy; clampPan(); applyTransform(); }
+      else {
+        gesture.scrollAcc += dy / 30;
+        const steps = Math.trunc(gesture.scrollAcc);
+        if (steps) { gesture.scrollAcc -= steps; sendInput({ t: 'scroll', dx: 0, dy: steps }); }
+      }
+      if (Math.abs(dx) + Math.abs(dy) > 2) gesture.moved = true;
+      gesture.cx = c.x; gesture.cy = c.y; gesture.d = c.d;
+    }
+  });
+  function endTouch(e) {
+    if (e.pointerType === 'mouse' || !touches.has(e.pointerId)) return;
+    touches.delete(e.pointerId);
+    if (!gesture) return;
+    if (gesture.type === 'pending') {
+      clearTimeout(gesture.hold);
+      sendInput({ t: 'click', b: 'left', ...norm(gesture.x0, gesture.y0) });
+    } else if (gesture.type === 'drag') {
+      sendInput({ t: 'up', b: 'left', ...norm(gesture.lx ?? gesture.x0, gesture.ly ?? gesture.y0) });
+    } else if (gesture.type === 'two' && !gesture.moved && e.type === 'pointerup' && touches.size === 1) {
+      const p = [...touches.values()][0];
+      sendInput({ t: 'click', b: 'right', ...norm(p.x, p.y) });   // two-finger tap = right-click
+      gesture.moved = true;
+    }
+    if (touches.size === 0) gesture = null;
+    else if (gesture.type !== 'two') gesture = null;
+  }
+  stage.addEventListener('pointerup', endTouch);
+  stage.addEventListener('pointercancel', endTouch);
+
+  // ---------------- keyboard (computer browsers) ----------------
+  const held = new Map();   // e.code -> key we pressed
+  function keyName(e) {
+    let k = e.key;
+    if (k === 'Unidentified' || k === 'Dead' || k === 'Process') return null;
+    if (k.length === 1 && (e.ctrlKey || e.metaKey) && !e.altKey) k = k.toLowerCase();
+    return k;
+  }
+  document.addEventListener('keydown', (e) => {
+    if (e.target === kbd || !settings.control || !canControl) return;
+    if (e.target.tagName === 'INPUT') return;
+    const k = keyName(e); if (!k) return;
+    e.preventDefault();
+    if (held.has(e.code) && e.repeat) { send({ t: 'kd', k: held.get(e.code) }); return; }
+    held.set(e.code, k);
+    send({ t: 'kd', k });
+  });
+  document.addEventListener('keyup', (e) => {
+    if (e.target === kbd || !settings.control || !canControl) return;
+    const k = held.get(e.code) || keyName(e); if (!k) return;
+    e.preventDefault();
+    held.delete(e.code);
+    send({ t: 'ku', k });
+  });
+  function releaseAll() { for (const k of held.values()) send({ t: 'ku', k }); held.clear(); }
+  addEventListener('blur', releaseAll);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) releaseAll(); else send({ t: 'refresh' }); });
+
+  // ---------------- on-screen keyboard (phones) ----------------
+  const SENT = ' ';
+  kbd.value = SENT;
+  kbd.addEventListener('beforeinput', (e) => {
+    if (e.isComposing) return;
+    const type = e.inputType;
+    if (type === 'insertText' && e.data) { sendInput({ t: 'text', s: e.data }); e.preventDefault(); }
+    else if (type === 'insertLineBreak' || type === 'insertParagraph') { sendInput({ t: 'combo', keys: ['Enter'] }); e.preventDefault(); }
+    else if (type === 'deleteContentBackward') { sendInput({ t: 'combo', keys: ['Backspace'] }); e.preventDefault(); }
+  });
+  kbd.addEventListener('compositionend', (e) => { if (e.data) sendInput({ t: 'text', s: e.data }); kbd.value = SENT; });
+  kbd.addEventListener('input', () => { if (kbd.value !== SENT) kbd.value = SENT; });
+  kbd.addEventListener('keydown', (e) => {
+    const map = { Enter: 'Enter', Backspace: 'Backspace', Tab: 'Tab', Escape: 'Escape', ArrowUp: 'ArrowUp', ArrowDown: 'ArrowDown', ArrowLeft: 'ArrowLeft', ArrowRight: 'ArrowRight' };
+    if (map[e.key]) { e.preventDefault(); sendInput({ t: 'combo', keys: [map[e.key]] }); }
+  });
+
+  // ---------------- special keys ----------------
+  const KEYS = [
+    ['Esc', ['Escape']], ['Tab', ['Tab']], ['Enter', ['Enter']], ['⌫', ['Backspace']],
+    ['Win/⌘', ['Meta']], ['Alt+Tab', ['Alt', 'Tab']], ['Del', ['Delete']], ['F5', ['F5']],
+    ['Copy', null, 'c'], ['Paste', null, 'v'], ['Undo', null, 'z'], ['Select all', null, 'a'],
+    ['←', ['ArrowLeft']], ['↑', ['ArrowUp']], ['↓', ['ArrowDown']], ['→', ['ArrowRight']],
+    ['Home', ['Home']], ['End', ['End']], ['PgUp', ['PageUp']], ['PgDn', ['PageDown']],
+    ['Vol −', ['AudioVolumeDown']], ['Vol +', ['AudioVolumeUp']], ['Mute', ['AudioVolumeMute']], ['Play', ['MediaPlayPause']],
+  ];
+  const isMacHost = () => /darwin/i.test(info?.os || '');
+  KEYS.forEach(([label, keys, letter]) => {
+    const b = document.createElement('button');
+    b.textContent = label;
+    b.addEventListener('click', () => {
+      if (!canControl || !settings.control) return toast('Turn on Control first');
+      const combo = keys || [isMacHost() ? 'Meta' : 'Control', letter];
+      sendInput({ t: 'combo', keys: combo });
+    });
+    $('keyGrid').appendChild(b);
+  });
+
+  // ---------------- toolbar ----------------
+  function refreshUi() {
+    $('bControl').classList.toggle('on', settings.control && canControl);
+    $('bControl').disabled = !canControl;
+    stage.classList.toggle('control', settings.control && canControl);
+    $('bKeyboard').style.display = isTouch ? '' : 'none';
+    document.querySelectorAll('#quality button').forEach(b => b.classList.toggle('on', b.dataset.q === settings.preset));
+    document.querySelectorAll('#screens button').forEach(b => b.classList.toggle('on', +b.dataset.m === settings.monitor));
+  }
+  function buildScreens() {
+    const box = $('screens'); box.innerHTML = '';
+    info.screens.forEach((s, i) => {
+      const b = document.createElement('button');
+      b.dataset.m = s.index;
+      b.textContent = info.screens.length > 1 ? `Screen ${i + 1}` : `${s.width}×${s.height}`;
+      b.title = `${s.width}×${s.height}`;
+      b.onclick = () => { settings.monitor = s.index; save(); pushSettings(); refreshUi(); };
+      box.appendChild(b);
+    });
+  }
+  function togglePanel(id) {
+    ['pSettings', 'pKeys'].forEach(p => $(p).classList.toggle('open', p === id && !$(p).classList.contains('open')));
+  }
+  $('bSettings').onclick = (e) => { e.stopPropagation(); togglePanel('pSettings'); };
+  $('bKeys').onclick = (e) => { e.stopPropagation(); togglePanel('pKeys'); };
+  stage.addEventListener('pointerdown', () => togglePanel(null), true);
+  $('bControl').onclick = () => {
+    settings.control = !settings.control; save(); refreshUi();
+    if (!settings.control) releaseAll();
+    toast(settings.control ? 'Control on — you can use the mouse & keyboard' : 'View only — your clicks won’t reach the computer');
+  };
+  $('bKeyboard').onclick = () => {
+    if (!settings.control) { toast('Turn on Control first'); return; }
+    kbd.value = SENT; kbd.focus();
+  };
+  document.querySelectorAll('#quality button').forEach(b => b.onclick = () => {
+    settings.preset = b.dataset.q; save(); pushSettings(); refreshUi();
+  });
+  document.querySelectorAll('#zoom button').forEach(b => b.onclick = () => { panX = panY = 0; setZoom(+b.dataset.z); });
+  $('bFull').onclick = () => {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen?.().catch(() => toast('Full screen isn’t available here'));
+  };
+  $('bHideBar').onclick = () => { $('bar').classList.add('hidden'); stage.classList.add('full'); togglePanel(null); setTimeout(fit, 220); };
+  $('bPeek').onclick = () => { $('bar').classList.remove('hidden'); stage.classList.remove('full'); setTimeout(fit, 220); };
+  $('bOut').onclick = async () => {
+    releaseAll();
+    await fetch('/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {});
+    location.reload();
+  };
+
+  connect();
+})();
+</script>
+</body>
+</html>
