@@ -4,9 +4,10 @@ A small personal app for checking on your computer when you're away. You can see
 
 - **Runs on your computer.** It works on Windows, macOS and Linux.
 - **You use it in a browser.** There's nothing to install on your phone. You can also add it to your home screen so it opens like an app.
+- **It installs on your phone and tablet** as its own app icon and opens full screen. See step 4.
+- **Your phone works as a trackpad.** Slide a finger to move the pointer, tap to click, and use the big **Left click / Right click** buttons, just like a laptop.
+- **You can type like you do at your computer**, including shortcuts. There's a row of Ctrl / ⌘ Cmd / ⌥ Option / Shift / Esc / Tab / arrow keys above your phone's keyboard.
 - **It's password protected.** After 5 wrong passwords it locks out for 5 minutes, and it never stores your password in plain text.
-- On a phone: tap to click, hold to right-click, drag with one finger to drag, use two fingers to scroll, and pinch to zoom.
-- It has a keyboard button for your phone's keyboard and a keys panel (Esc, Tab, Win/⌘, Copy/Paste, arrows, volume…).
 - It works with more than one screen. The Data saver / Balanced / Sharp settings let you trade picture quality for speed.
 - It keeps your computer awake while it's running.
 
@@ -76,7 +77,45 @@ and then open `https://<computer-name>.<your-tailnet>.ts.net` from your phone.
 
 ---
 
-## 4. Start it automatically when the computer turns on (optional)
+## 4. Install it on your phone and tablet
+
+For the best result, first give it a secure `https://` address. On the computer, run this once in Terminal:
+
+```
+tailscale serve --bg 8765
+```
+
+It prints an address like `https://kojis-macbook-pro.tail1234.ts.net`. Use that address on your phone and tablet from now on.
+
+- **iPhone / iPad:** open the address in **Safari** and sign in. Tap the **Share** button (square with an arrow), then **Add to Home Screen**.
+- **Android:** open the address in **Chrome** and sign in. Tap **⋮**, then **Install app** (or **Add to Home screen**).
+
+You'll get a **My Desktop** icon. Tap it and your computer opens full screen like any other app.
+
+> These are home-screen apps, not App Store / Play Store downloads. Putting it in the stores needs paid developer accounts and Apple/Google review, and you get the same app either way.
+
+## How to use it on your phone
+
+**Trackpad mode** is the default. It feels like a laptop touchpad:
+
+| Do this | To |
+| --- | --- |
+| Slide one finger anywhere | Move the pointer (slow = precise, fast = far) |
+| Tap | Left click |
+| Tap twice quickly | Double click (open a file or app) |
+| Tap, then touch again and slide | Drag (move windows, select text) |
+| **Left click** / **Right click** buttons | Click. Hold **Left click** with one thumb and slide with the other finger to drag |
+| Two-finger tap | Right click |
+| Two fingers up / down | Scroll |
+| Pinch out | Zoom in on part of the screen (the view follows the pointer) |
+
+**Typing:** tap the **⌨** button. Type normally on your phone's keyboard and it goes straight to the computer. For shortcuts, tap **⌘ Cmd** (or Ctrl / Option / Shift) in the row above the keyboard, then the letter. For example, **⌘ Cmd** then **c** copies, and **⌘ Cmd** then **Tab** switches apps. A Bluetooth keyboard paired with your tablet works too.
+
+Prefer tapping directly on things? Open ⚙ Settings → **On a touch screen** → **Tap where I touch**.
+
+The **Keys** menu at the top has more: Copy, Paste, Undo, Select all, F5, Home/End, volume and play/pause.
+
+## 5. Start it automatically when the computer turns on (optional)
 
 - **Windows:** press `Win + R`, type `shell:startup`, and press Enter. Put a **shortcut** to `start-windows.bat` in that folder.
 - **Mac:** open System Settings → General → **Login Items**, click **+** and add `start-mac-linux.sh`. If it won't run that way, wrap it in an Automator "Application" first.
@@ -85,6 +124,13 @@ and then open `https://<computer-name>.<your-tailnet>.ts.net` from your phone.
 Also set your computer to **never sleep** while plugged in. The screen turning off is fine.
 
 ---
+
+## Your MacBook: settings checklist
+
+1. **System Settings → Battery → Options…** → turn on **"Prevent automatic sleeping on power adapter when the display is off"**, and keep it plugged in.
+2. **Keep the lid open.** A MacBook sleeps when the lid is closed.
+3. **System Settings → Lock Screen** → set **"Require password after screen saver begins or display is turned off"** to a long delay or **Never**. The app can't get past the Mac's lock screen. Only do this where you trust who's around your Mac.
+4. **System Settings → Privacy & Security** → turn on **Screen Recording** and **Accessibility** for Terminal, then restart the app.
 
 ## Good to know
 

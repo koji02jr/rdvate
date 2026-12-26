@@ -8,7 +8,10 @@
 <meta name="robots" content="noindex">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg">
-<link rel="apple-touch-icon" href="/icon.svg">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="My Desktop">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="mobile-web-app-capable" content="yes">
 <title>My Remote Desktop — Sign in</title>
 <style>
   :root { color-scheme: dark; --bg:#0b0d12; --card:#141822; --line:#262c3a; --text:#e8ebf2; --muted:#8a93a6; --accent:#5b8cff; --bad:#ff6b6b; }
@@ -73,5 +76,6 @@
     go.disabled = false; go.textContent = 'Connect';
   });
 </script>
+<script>if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});</script>
 </body>
 </html>

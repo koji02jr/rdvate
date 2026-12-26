@@ -125,21 +125,116 @@ def keep_awake() -> None:
 # Input control (mouse + keyboard) — loaded lazily so view-only still works
 # --------------------------------------------------------------------------
 
+class LinuxKeyboard:
+    """Types through X11's XTest directly. pynput's letter handling is unreliable
+    on some Linux setups (special keys work, letters silently don't)."""
+
+    SPECIAL = {
+        "Enter": "Return", "Backspace": "BackSpace", "Tab": "Tab", "Escape": "Escape",
+        "Delete": "Delete", "Insert": "Insert", "Home": "Home", "End": "End",
+        "PageUp": "Prior", "PageDown": "Next", "ArrowUp": "Up", "ArrowDown": "Down",
+        "ArrowLeft": "Left", "ArrowRight": "Right", "Shift": "Shift_L",
+        "Control": "Control_L", "Alt": "Alt_L", "AltGraph": "ISO_Level3_Shift",
+        "Meta": "Super_L", "OS": "Super_L", "CapsLock": "Caps_Lock", " ": "space",
+        "ContextMenu": "Menu", "PrintScreen": "Print",
+        "AudioVolumeMute": "XF86AudioMute", "AudioVolumeUp": "XF86AudioRaiseVolume",
+        "AudioVolumeDown": "XF86AudioLowerVolume", "MediaPlayPause": "XF86AudioPlay",
+        **{f"F{i}": f"F{i}" for i in range(1, 13)},
+    }
+
+    def __init__(self) -> None:
+        from Xlib import display, X, XK
+        from Xlib.ext import xtest
+        self.X, self.XK, self.xtest = X, XK, xtest
+        self.d = display.Display()
+        self.shift = self.d.keysym_to_keycode(XK.string_to_keysym("Shift_L"))
+        self._spare = None
+
+    def _keysym_for_char(self, ch: str) -> int:
+        if ch == "\n":
+            return self.XK.string_to_keysym("Return")
+        if ch == "\t":
+            return self.XK.string_to_keysym("Tab")
+        o = ord(ch)
+        return o if 0x20 <= o <= 0xFF else 0x01000000 | o
+
+    def _code_for_keysym(self, sym: int) -> tuple[int, bool]:
+        """(keycode, needs_shift). Maps unknown symbols onto a spare keycode."""
+        for code, index in self.d.keysym_to_keycodes(sym):
+            if index in (0, 1):
+                return code, index == 1
+        if self._spare is None:
+            first = self.d.display.info.min_keycode
+            count = self.d.display.info.max_keycode - first + 1
+            mapping = self.d.get_keyboard_mapping(first, count)
+            for i, syms in enumerate(mapping):
+                if not any(syms):
+                    self._spare = first + i
+            if self._spare is None:
+                self._spare = self.d.display.info.max_keycode
+        self.d.change_keyboard_mapping(self._spare, [(sym, sym)])
+        self.d.sync()
+        return self._spare, False
+
+    def _fake(self, code: int, down: bool) -> None:
+        self.xtest.fake_input(self.d, self.X.KeyPress if down else self.X.KeyRelease, code)
+
+    def special(self, name: str, down: bool) -> bool:
+        sym_name = self.SPECIAL.get(name)
+        if not sym_name:
+            return False
+        sym = self.XK.string_to_keysym(sym_name)
+        code = self.d.keysym_to_keycode(sym)
+        if not code:
+            return False
+        self._fake(code, down)
+        self.d.sync()
+        return True
+
+    def tap_char(self, ch: str) -> None:
+        code, needs_shift = self._code_for_keysym(self._keysym_for_char(ch))
+        if needs_shift:
+            self._fake(self.shift, True)
+        self._fake(code, True)
+        self._fake(code, False)
+        if needs_shift:
+            self._fake(self.shift, False)
+        self.d.sync()
+
+
+# Windows virtual-key codes for letters and digits, so shortcuts like Ctrl+C
+# reach apps as real key presses rather than as typed text.
+WIN_VK = {**{chr(c): c for c in range(ord("A"), ord("Z") + 1)},
+          **{chr(c): c for c in range(ord("0"), ord("9") + 1)}}
+
+
 class InputController:
+    MODIFIERS = {"Control", "Alt", "Meta", "OS"}
+
     def __init__(self) -> None:
         self.available = False
         self.error = ""
+        self.system = platform.system()
+        self.held_mods: set[str] = set()
+        self.linux_kb = None
         try:
             from pynput.mouse import Controller as Mouse, Button
-            from pynput.keyboard import Controller as Keyboard, Key
+            from pynput.keyboard import Controller as Keyboard, Key, KeyCode
             self.mouse = Mouse()
             self.keyboard = Keyboard()
             self.Button = Button
             self.Key = Key
+            self.KeyCode = KeyCode
             self.available = True
             self.special = self._special_keys()
         except Exception as exc:
             self.error = str(exc)
+            return
+        if self.system == "Linux":
+            try:
+                self.linux_kb = LinuxKeyboard()
+            except Exception as exc:
+                print(f"(Using pynput for typing: {exc})")
 
     def _special_keys(self) -> dict:
         K = self.Key
@@ -167,38 +262,70 @@ class InputController:
         if name in self.special:
             return self.special[name]
         if len(name) == 1:
+            if self.system == "Windows" and self.held_mods and name.upper() in WIN_VK:
+                return self.KeyCode.from_vk(WIN_VK[name.upper()])
             return name
         return None
+
+    # ---- mouse ----
+    def _btn(self, which: str):
+        return {"left": self.Button.left, "right": self.Button.right,
+                "middle": self.Button.middle}.get(which, self.Button.left)
 
     def move(self, x: int, y: int) -> None:
         self.mouse.position = (x, y)
 
+    def move_by(self, dx: float, dy: float) -> None:
+        x, y = self.mouse.position
+        self.mouse.position = (int(round(x + dx)), int(round(y + dy)))
+
     def button(self, which: str, down: bool) -> None:
-        btn = {"left": self.Button.left, "right": self.Button.right,
-               "middle": self.Button.middle}.get(which, self.Button.left)
-        (self.mouse.press if down else self.mouse.release)(btn)
+        (self.mouse.press if down else self.mouse.release)(self._btn(which))
 
     def click(self, which: str, count: int = 1) -> None:
-        btn = {"left": self.Button.left, "right": self.Button.right,
-               "middle": self.Button.middle}.get(which, self.Button.left)
-        self.mouse.click(btn, count)
+        self.mouse.click(self._btn(which), count)
 
     def scroll(self, dx: int, dy: int) -> None:
         self.mouse.scroll(dx, dy)
 
-    def key(self, name: str, down: bool) -> object | None:
+    # ---- keyboard ----
+    def key(self, name: str, down: bool) -> str | None:
+        """Press or release one key. Returns the name to remember as held."""
+        if name in self.MODIFIERS:
+            (self.held_mods.add if down else self.held_mods.discard)(name)
+        if self.linux_kb:
+            if self.linux_kb.special(name, down):
+                return name if down else None
+            if len(name) == 1:
+                if down:            # letters are tapped on key-down
+                    self.linux_kb.tap_char(name)
+                return None
+            return None
         k = self.resolve_key(name)
         if k is None:
             return None
         (self.keyboard.press if down else self.keyboard.release)(k)
-        return k
+        return name if down else None
+
+    def combo(self, names: list[str]) -> None:
+        pressed = []
+        for n in names:
+            if self.key(n, True):
+                pressed.append(n)
+        for n in reversed(names):
+            if n in pressed or (not self.linux_kb and len(n) == 1):
+                self.key(n, False)
 
     def type_text(self, text: str) -> None:
-        self.keyboard.type(text)
+        if self.linux_kb:
+            for ch in text:
+                self.linux_kb.tap_char(ch)
+        else:
+            self.keyboard.type(text)
 
-    def release(self, k) -> None:
+    def release(self, name: str) -> None:
         try:
-            self.keyboard.release(k)
+            self.key(name, False)
         except Exception:
             pass
 
@@ -427,22 +554,20 @@ class RemoteDesktop:
                 ctl.click(msg.get("b", "left"), int(msg.get("n", 1)))
             elif t == "scroll":
                 ctl.scroll(int(msg.get("dx", 0)), int(msg.get("dy", 0)))
+            elif t == "rel":
+                ctl.move_by(float(msg.get("dx", 0)), float(msg.get("dy", 0)))
             elif t == "kd":
-                k = ctl.key(str(msg.get("k", "")), True)
-                if k is not None:
-                    held_keys.add(k)
+                name = str(msg.get("k", ""))
+                if ctl.key(name, True):
+                    held_keys.add(name)
             elif t == "ku":
-                k = ctl.key(str(msg.get("k", "")), False)
-                held_keys.discard(k)
+                name = str(msg.get("k", ""))
+                ctl.key(name, False)
+                held_keys.discard(name)
             elif t == "text":
-                ctl.type_text(str(msg.get("s", ""))[:500])
+                ctl.type_text(str(msg.get("s", ""))[:2000])
             elif t == "combo":
-                keys = [ctl.resolve_key(str(k)) for k in msg.get("keys", [])]
-                keys = [k for k in keys if k is not None]
-                for k in keys:
-                    ctl.keyboard.press(k)
-                for k in reversed(keys):
-                    ctl.keyboard.release(k)
+                ctl.combo([str(k) for k in msg.get("keys", [])][:6])
 
         send_task = asyncio.create_task(sender())
         try:
@@ -503,6 +628,18 @@ class RemoteDesktop:
         resp.headers.setdefault("Referrer-Policy", "no-referrer")
         return resp
 
+    @staticmethod
+    def _static_file(name: str):
+        async def handler(request: web.Request) -> web.StreamResponse:
+            resp = web.FileResponse(STATIC_DIR / name)
+            if name == "sw.js":
+                resp.headers["Cache-Control"] = "no-cache"
+                resp.headers["Service-Worker-Allowed"] = "/"
+            elif name == "manifest.webmanifest":
+                resp.content_type = "application/manifest+json"
+            return resp
+        return handler
+
     def build(self) -> web.Application:
         app = web.Application(middlewares=[self.security_headers])
         app.router.add_get("/", self.index)
@@ -510,9 +647,10 @@ class RemoteDesktop:
         app.router.add_post("/logout", self.logout)
         app.router.add_get("/info", self.info)
         app.router.add_get("/ws", self.ws)
-        app.router.add_get("/manifest.webmanifest",
-                           lambda r: web.FileResponse(STATIC_DIR / "manifest.webmanifest"))
-        app.router.add_get("/icon.svg", lambda r: web.FileResponse(STATIC_DIR / "icon.svg"))
+        # public files needed to install the app (no private data in them)
+        for name in ("manifest.webmanifest", "icon.svg", "icon-192.png",
+                     "icon-512.png", "apple-touch-icon.png", "sw.js"):
+            app.router.add_get(f"/{name}", self._static_file(name))
         return app
 
 
